@@ -1,2 +1,2 @@
 # desafio-bling
-Desafio aplicado para a posilção de Eng. de Dados Sênior
+Desafio aplicado para a posição de Eng. de Dados Sênior.
