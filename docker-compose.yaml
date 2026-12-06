@@ -1,0 +1,18 @@
+services:
+  python:
+    container_name: data_project
+
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    working_dir: /app
+
+    stdin_open: true
+    tty: true
+
+    volumes:
+      - project_data:/app
+
+volumes:
+  project_data:
