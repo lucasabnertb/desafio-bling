@@ -151,8 +151,6 @@ class DataLake:
         self.conn.close()
 
 
-
-
 def process_bronze(data_lake):  
     logger.info("Iniciando processamento da Bronze.")
     
@@ -189,7 +187,6 @@ def process_bronze(data_lake):
             f"Origem={len(data)}, Destino={total_bronze}"
         )
     logger.info(f"Bronze finalizada: {total_bronze} registros.")
-
 
 
 def validate_bronze(data_lake):
@@ -246,7 +243,6 @@ def validate_bronze(data_lake):
         print(result.to_string(index=False))
 
 
-
 def process_silver(data_lake):      
     logger.info("Iniciando processamento da camada Silver.")
 
@@ -268,7 +264,6 @@ def process_silver(data_lake):
     logger.info("Processamento da Silver finalizado.")
     
 
-
 def validate_silver(data_lake):
 
     logger.info("Validando camada Silver.")
@@ -284,10 +279,39 @@ def validate_silver(data_lake):
                 COUNT(*) FILTER (WHERE environment IS DISTINCT FROM 'api') AS ambientes_invalidos,
                 COUNT(*) FILTER (WHERE partition_date IS NULL) AS particoes_nulas
             FROM silver.{table_name}
-        """)
+        """)  
         
+        print(f"\nValidação: silver.{table_name}")
+        print(result.to_string(index=False))
+
+        metrics = result.iloc[0]
+
+        # Valida unicidade das transações.
+        if metrics["total_registros"] != metrics["transacoes_unicas"]:
+            raise ValueError(f"Duplicidades ou transações nulas em {table_name}")
+
+        # Valida campos obrigatórios.
+        for column in [
+            "transacoes_nulas",
+            "ambientes_invalidos",
+            "particoes_nulas"
+        ]:
+
+            if metrics[column] > 0:
+                raise ValueError(
+                    f"Falha de qualidade em {table_name}: {column}"
+                )
+
+        logger.info(
+            f"Validação de silver.{table_name} concluída."
+        )
+
         
-        print(data_lake.query_data(f"""
+def analyze_silver(data_lake):
+    
+    logger.info("Analisando correlação dos eventos.")
+
+    print(data_lake.query_data(f"""
         WITH correlation AS (
         SELECT
                 req.transaction AS request_transaction,
@@ -326,48 +350,23 @@ def validate_silver(data_lake):
                 AND request_date <> response_date
             ) AS chamadas_em_datas_distintas
 
-        FROM correlation"""))
-        
-        
-        print(data_lake.query_data(f"""
-            SELECT
-                httpStatusCode,
-                period,
-                COUNT(*) AS total
-            FROM silver.api_response
-            GROUP BY
-                httpStatusCode,
-                period
-            ORDER BY
-                httpStatusCode,
-                period;
-        """))
-
-        print(f"\nValidação: silver.{table_name}")
-        print(result.to_string(index=False))
-
-        metrics = result.iloc[0]
-
-        # Valida unicidade das transações.
-        if metrics["total_registros"] != metrics["transacoes_unicas"]:
-            raise ValueError(f"Duplicidades ou transações nulas em {table_name}")
-
-        # Valida campos obrigatórios.
-        for column in [
-            "transacoes_nulas",
-            "ambientes_invalidos",
-            "particoes_nulas"
-        ]:
-
-            if metrics[column] > 0:
-                raise ValueError(
-                    f"Falha de qualidade em {table_name}: {column}"
-                )
-
-        logger.info(
-            f"Validação de silver.{table_name} concluída."
-        )
-
+    FROM correlation"""))
+           
+           
+    print(data_lake.query_data(f"""
+        SELECT
+            httpStatusCode,
+            period,
+            COUNT(*) AS total
+        FROM silver.api_response
+        GROUP BY
+            httpStatusCode,
+            period
+        ORDER BY
+            httpStatusCode,
+            period;
+    """))
+       
 
 def process_gold(data_lake):
 
@@ -386,7 +385,6 @@ def process_gold(data_lake):
     data_lake.transform_data(query=query, table_name=table_name,layer="gold", partition_by="partition_date",overwrite=True)
 
     logger.info("Processamento da Gold finalizado.")
-
 
 
 def validate_gold(data_lake):
@@ -421,37 +419,104 @@ def validate_gold(data_lake):
     )
 
 
+def process_serving(data_lake):
 
-def main():
+    logger.info("Iniciando publicação dos dados para Serving.")
 
-    # Inicializa o ambiente.
-    data_lake = DataLake(data_lake_path="data_lake_storage")
+    # Define o diretório de consumo analítico.
+    serving_path = os.path.join(
+        data_lake.data_lake_path,
+        "serving"
+    )
+
+    os.makedirs(serving_path, exist_ok=True)
+
+    # Define o arquivo persistente do DuckDB.
+    database_path = os.path.join(serving_path,"analytics.duckdb")
+
+    # Localiza os arquivos Parquet da Gold.
+    gold_path = os.path.join(data_lake.data_lake_path,"gold","api_daily_metrics","**","*.parquet")
+
+    gold_path = os.path.abspath(gold_path)
+    gold_path = gold_path.replace("\\", "/")
+    gold_path = gold_path.replace("'", "''")
+
+    # Inicializa um banco DuckDB persistente.
+    conn = duckdb.connect(database=database_path)
 
     try:
 
-        # Etapa 1 - Ingestão.
-        process_bronze(data_lake)
+        # Cria o schema destinado ao consumo.
+        conn.execute("""
+            CREATE SCHEMA IF NOT EXISTS analytics
+        """)
 
-        # Etapa 2 - Qualidade da Bronze.
+        # Materializa os dados da Gold no banco.
+        conn.execute(f"""
+            CREATE OR REPLACE TABLE analytics.api_daily_metrics AS
+
+            SELECT *
+            FROM read_parquet(
+                '{gold_path}',
+                hive_partitioning = true
+            )
+        """)
+
+        # Valida a quantidade de chamadas publicadas.
+        total_calls = conn.execute("""
+            SELECT COALESCE(SUM(total_calls), 0)
+            FROM analytics.api_daily_metrics
+        """).fetchone()[0]
+
+        expected_calls = data_lake.conn.execute("""
+            SELECT COALESCE(SUM(total_calls), 0)
+            FROM gold.api_daily_metrics
+        """).fetchone()[0]
+
+        if total_calls != expected_calls:
+            raise ValueError(
+                "Divergência entre Gold e Serving."
+            )
+
+        logger.info(
+            f"Serving finalizado: {total_calls} chamadas."
+        )
+
+    finally:
+
+        conn.close()
+
+    return database_path
+
+
+def main():
+
+    data_lake = DataLake(
+        data_lake_path="data_lake_storage"
+    )
+
+    try:
+
+        # BRONZE
+        process_bronze(data_lake)
         validate_bronze(data_lake)
 
-        # Etapa 3 - Transformação.
+        # SILVER
         process_silver(data_lake)
-
-        # Etapa 4 - Qualidade da Silver.
         validate_silver(data_lake)
+        analyze_silver(data_lake)
 
-        # Etapa 5 - Agregações (futura).
+        # GOLD
         process_gold(data_lake)
-
-        # Etapa 6 - Qualidade da Gold (futura).
         validate_gold(data_lake)
+
+        # SERVING
+        process_serving(data_lake)
 
         logger.info("Pipeline finalizado com sucesso.")
 
     finally:
 
-        # Encerra a conexão mesmo em caso de erro.
         data_lake.close()
 
 
