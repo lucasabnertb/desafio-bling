@@ -425,7 +425,7 @@ Em um cenário de alto volume, a ingestão evoluiria de um processamento batch b
 
 Utilizaria Apache Kafka como plataforma de disponibilização dos eventos e Spark Structured Streaming ou tecnologia equivalente para processamento distribuído.
 
-A camada Bronze seria armazenada em um serviço de Object Storage, como Amazon S3, preferencialmente utilizando formatos de tabela que ofereçam garantias transacionais e controle de versões, como Delta Lake ou Apache Iceberg.
+A camada Bronze seria armazenada em um serviço de Object Storage, como Amazon S3, preferencialmente utilizando formatos de tabela que ofereçam garantias transacionais e controle de versões.
 
 As transformações da Silver seriam executadas incrementalmente, com controle de offsets, checkpoints, deduplicação e tratamento de eventos atrasados.
 
@@ -453,8 +453,6 @@ Para garantir a corretude de métricas não aditivas, como o percentil 95, seria
 
 Essa estratégia evitaria o reprocessamento integral do histórico.
 
-Também seriam definidos mecanismos de watermark, retenção de estado e tratamento complementar dos eventos que ultrapassassem a janela operacional esperada.
-
 ### 13.3. Como tratar a evolução de schema dos eventos?
 
 A camada Bronze manteria o conteúdo original dos eventos, permitindo rastreabilidade e reprocessamento independentemente das mudanças realizadas na estrutura da fonte.
@@ -463,11 +461,10 @@ Na Silver, adotaria contratos de dados e schemas explícitos, estabelecendo os t
 
 A adição de novos campos opcionais seria tratada de maneira compatível com os registros históricos.
 
-Para renomeações ou mudanças incompatíveis de tipo, utilizaria regras de normalização e versionamento das transformações, mantendo a compatibilidade entre diferentes versões dos eventos durante o período de transição.
+Para renomeações ou mudanças incompatíveis de tipo, utilizaria regras de normalização.
 
 Também implementaria testes automatizados de schema e mecanismos de monitoramento para identificar alterações inesperadas.
 
-Em uma arquitetura produtiva baseada em Kafka, avaliaria a utilização de um Schema Registry para gerenciamento e validação dos contratos de dados.
 
 ## 14. Limitações e melhorias futuras
 
