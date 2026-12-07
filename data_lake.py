@@ -285,6 +285,63 @@ def validate_silver(data_lake):
                 COUNT(*) FILTER (WHERE partition_date IS NULL) AS particoes_nulas
             FROM silver.{table_name}
         """)
+        
+        
+        print(data_lake.query_data(f"""
+        WITH correlation AS (
+        SELECT
+                req.transaction AS request_transaction,
+                res.transaction AS response_transaction,
+
+                req.partition_date AS request_date,
+                res.partition_date AS response_date
+
+            FROM silver.api_request AS req
+
+            FULL OUTER JOIN silver.api_response AS res
+                ON req.transaction = res.transaction
+
+        )
+
+        SELECT
+
+            COUNT(*) FILTER (
+                WHERE request_transaction IS NOT NULL
+                AND response_transaction IS NOT NULL
+            ) AS chamadas_correlacionadas,
+
+            COUNT(*) FILTER (
+                WHERE request_transaction IS NOT NULL
+                AND response_transaction IS NULL
+            ) AS requests_sem_response,
+
+            COUNT(*) FILTER (
+                WHERE request_transaction IS NULL
+                AND response_transaction IS NOT NULL
+            ) AS responses_sem_request,
+
+            COUNT(*) FILTER (
+                WHERE request_transaction IS NOT NULL
+                AND response_transaction IS NOT NULL
+                AND request_date <> response_date
+            ) AS chamadas_em_datas_distintas
+
+        FROM correlation"""))
+        
+        
+        print(data_lake.query_data(f"""
+            SELECT
+                httpStatusCode,
+                period,
+                COUNT(*) AS total
+            FROM silver.api_response
+            GROUP BY
+                httpStatusCode,
+                period
+            ORDER BY
+                httpStatusCode,
+                period;
+        """))
 
         print(f"\nValidação: silver.{table_name}")
         print(result.to_string(index=False))
@@ -293,9 +350,7 @@ def validate_silver(data_lake):
 
         # Valida unicidade das transações.
         if metrics["total_registros"] != metrics["transacoes_unicas"]:
-            raise ValueError(
-                f"Duplicidades ou transações nulas em {table_name}"
-            )
+            raise ValueError(f"Duplicidades ou transações nulas em {table_name}")
 
         # Valida campos obrigatórios.
         for column in [
@@ -314,13 +369,63 @@ def validate_silver(data_lake):
         )
 
 
+def process_gold(data_lake):
+
+    logger.info("Iniciando processamento da camada Gold.")
+
+    table_name = "api_daily_metrics"
+
+    # Localiza o arquivo SQL da Gold.
+    sql_path = os.path.join("sql", f"gold_{table_name}.sql")
+
+    # Carrega a consulta SQL.
+    with open(sql_path, "r", encoding="utf-8") as file:
+        query = file.read()
+
+    # Executa a transformação e persiste em Parquet.
+    data_lake.transform_data(query=query, table_name=table_name,layer="gold", partition_by="partition_date",overwrite=True)
+
+    logger.info("Processamento da Gold finalizado.")
+
+
+
+def validate_gold(data_lake):
+
+    logger.info("Validando camada Gold.")
+
+    # Quantidade de chamadas correlacionadas na Silver.
+    expected_calls = data_lake.conn.execute("""
+        SELECT COUNT(*)
+        FROM silver.api_request AS req
+        INNER JOIN silver.api_response AS res
+            ON req.transaction = res.transaction
+    """).fetchone()[0]
+
+    # Quantidade de chamadas representadas na Gold.
+    gold_calls = data_lake.conn.execute("""
+        SELECT COALESCE(SUM(total_calls), 0)
+        FROM gold.api_daily_metrics
+    """).fetchone()[0]
+
+    # Valida se todas as chamadas foram agregadas.
+    if expected_calls != gold_calls:
+
+        raise ValueError(
+            f"Divergência na Gold: "
+            f"Esperado={expected_calls}, "
+            f"Encontrado={gold_calls}"
+        )
+
+    logger.info(
+        f"Gold validada: {gold_calls} chamadas."
+    )
+
+
 
 def main():
 
     # Inicializa o ambiente.
-    data_lake = DataLake(
-        data_lake_path="data_lake_storage"
-    )
+    data_lake = DataLake(data_lake_path="data_lake_storage")
 
     try:
 
@@ -337,10 +442,10 @@ def main():
         validate_silver(data_lake)
 
         # Etapa 5 - Agregações (futura).
-        # process_gold(data_lake)
+        process_gold(data_lake)
 
         # Etapa 6 - Qualidade da Gold (futura).
-        # validate_gold(data_lake)
+        validate_gold(data_lake)
 
         logger.info("Pipeline finalizado com sucesso.")
 
