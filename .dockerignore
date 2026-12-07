@@ -1,0 +1,11 @@
+.git
+.gitignore
+data_lake_storage/
+__pycache__/
+*.pyc
+.venv/
+venv/
+.vscode/
+.idea/
+.env
+*.log
