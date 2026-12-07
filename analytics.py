@@ -3,11 +3,7 @@ import duckdb
 
 def main():
     # Define o caminho do banco analítico.
-    database_path = os.path.join(
-        "data_lake_storage",
-        "serving",
-        "analytics.duckdb"
-    )
+    database_path = os.path.join("data_lake_storage","serving","analytics.duckdb")
     # Abre a conexão somente para leitura.
     conn = duckdb.connect(database=database_path,read_only=True)
 

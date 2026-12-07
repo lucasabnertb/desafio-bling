@@ -162,6 +162,22 @@ def process_bronze(data_lake):
 
     # Realiza a leitura do JSON Lines.
     data = pd.read_json(json_data, lines=True, dtype=False)
+    
+        # Preserva o conteúdo original de cada evento.
+    with open(json_data, "r", encoding="utf-8") as file:
+
+        raw_events = [
+            line.rstrip("\r\n")
+            for line in file
+            if line.strip()
+        ]
+
+    if len(raw_events) != len(data):
+        raise ValueError(
+            "Divergência na leitura dos eventos brutos."
+        )
+
+    data["raw_event"] = raw_events
 
     # Define o particionamento diário.
     data["partition_date"] = pd.to_datetime(data["date"]).dt.date
@@ -419,7 +435,6 @@ def validate_gold(data_lake):
     )
 
 
-
 def process_serving(data_lake):
 
     logger.info("Iniciando publicação dos dados para Serving.")
@@ -479,7 +494,6 @@ def process_serving(data_lake):
     finally:
         conn.close()
     return database_path
-
 
 
 def main():
