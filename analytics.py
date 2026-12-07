@@ -1,20 +1,40 @@
+import os
 import duckdb
 
-conn = duckdb.connect(
-    database="data_lake_storage/serving/analytics.duckdb",
-    read_only=True
-)
+def main():
+    # Define o caminho do banco analítico.
+    database_path = os.path.join(
+        "data_lake_storage",
+        "serving",
+        "analytics.duckdb"
+    )
+    # Abre a conexão somente para leitura.
+    conn = duckdb.connect(database=database_path,read_only=True)
 
-try:
+    queries = {
+        "Top 10 recursos por volume":
+            "analytics_top_resources.sql",
 
-    result = conn.execute("""
-        SELECT *
-        FROM analytics.api_daily_metrics
-        LIMIT 10
-    """).fetchdf()
+        "Taxa de erro por aplicativo":
+            "analytics_error_rate.sql"
+    }
 
-    print(result.to_string(index=False))
+    try:
+        for description, file_name in queries.items():
 
-finally:
+            sql_path = os.path.join("sql", file_name)
 
-    conn.close()
+            with open(sql_path,"r",encoding="utf-8") as file:
+                query = file.read()
+
+            result = conn.execute(query).fetchdf()
+
+            print(f"\n{'=' * 70}")
+            print(description)
+            print("=" * 70)
+            print(result.to_string(index=False))
+    finally:
+        conn.close()
+
+if __name__ == "__main__":
+    main()

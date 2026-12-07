@@ -20,7 +20,7 @@ SELECT
         ) / NULLIF(SUM(total_calls), 0),
         2
     ) AS taxa_erro_pct
-FROM analytics.api_daily_metrics
+FROM gold.api_daily_metrics
 WHERE app_id IS NOT NULL
 GROUP BY app_id
 ORDER BY taxa_erro_pct DESC, total_chamadas DESC;

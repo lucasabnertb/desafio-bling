@@ -419,15 +419,13 @@ def validate_gold(data_lake):
     )
 
 
+
 def process_serving(data_lake):
 
     logger.info("Iniciando publicação dos dados para Serving.")
 
     # Define o diretório de consumo analítico.
-    serving_path = os.path.join(
-        data_lake.data_lake_path,
-        "serving"
-    )
+    serving_path = os.path.join(data_lake.data_lake_path,"serving")
 
     os.makedirs(serving_path, exist_ok=True)
 
@@ -446,15 +444,14 @@ def process_serving(data_lake):
 
     try:
 
-        # Cria o schema destinado ao consumo.
+        # Cria o schema Gold no banco analítico.
         conn.execute("""
-            CREATE SCHEMA IF NOT EXISTS analytics
+            CREATE SCHEMA IF NOT EXISTS gold
         """)
 
         # Materializa os dados da Gold no banco.
         conn.execute(f"""
-            CREATE OR REPLACE TABLE analytics.api_daily_metrics AS
-
+            CREATE OR REPLACE TABLE gold.api_daily_metrics AS
             SELECT *
             FROM read_parquet(
                 '{gold_path}',
@@ -465,7 +462,7 @@ def process_serving(data_lake):
         # Valida a quantidade de chamadas publicadas.
         total_calls = conn.execute("""
             SELECT COALESCE(SUM(total_calls), 0)
-            FROM analytics.api_daily_metrics
+            FROM gold.api_daily_metrics
         """).fetchone()[0]
 
         expected_calls = data_lake.conn.execute("""
@@ -474,19 +471,15 @@ def process_serving(data_lake):
         """).fetchone()[0]
 
         if total_calls != expected_calls:
-            raise ValueError(
-                "Divergência entre Gold e Serving."
-            )
 
-        logger.info(
-            f"Serving finalizado: {total_calls} chamadas."
-        )
+            raise ValueError("Divergência entre Gold e Serving.")
+
+        logger.info(f"Serving finalizado: {total_calls} chamadas.")
 
     finally:
-
         conn.close()
-
     return database_path
+
 
 
 def main():
